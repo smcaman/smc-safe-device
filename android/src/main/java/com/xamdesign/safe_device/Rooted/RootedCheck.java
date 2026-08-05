@@ -24,12 +24,7 @@ public class RootedCheck {
     public static boolean isJailBroken(Context context) {
         CheckApiVersion check;
 
-        // Special handling for Xiaomi devices (including Redmi)
-        String brand = Build.BRAND.toLowerCase();
-        
-        if(brand.contains("vivo")){
-            return false;
-        } else if (Build.VERSION.SDK_INT >= 23) {
+        if (Build.VERSION.SDK_INT >= 23) {
             check = new GreaterThan23();
         } else {
             check = new LessThan23();
@@ -53,11 +48,24 @@ public class RootedCheck {
         // Dangerous properties check (more lenient for Samsung development devices)
         boolean dangerousProps = checkDangerousProps(isDevelopmentEnvironment);
 
+        String brand = Build.BRAND.toLowerCase();
+
+        // Xiaomi/Redmi/POCO: MIUI causes false positives — require multiple strong indicators
         if (brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")) {
-            // For Xiaomi devices, use only the most reliable detection methods
-            // MIUI can cause false positives, so be more conservative
             return hasObviousRootSigns() ||
-                    (basicRootCheck && suBinaryFound); // Need both basic check AND su binary
+                    (basicRootCheck && suBinaryFound);
+        }
+
+        // Samsung: Knox security system can trigger false positives (e.g. Z Fold5, SM-F946N).
+        // Require obvious root signs OR both RootBeer AND su binary to reduce false positives.
+        if (brand.contains("samsung")) {
+            return hasObviousRootSigns() ||
+                    (rootBeerResult && suBinaryFound);
+        }
+
+        // Vivo: preserve local false-positive bypass for stock firmware.
+        if (brand.contains(VIVO)) {
+            return false;
         }
 
         // In development environment, be more lenient
@@ -108,7 +116,8 @@ public class RootedCheck {
         details.put("hasObviousRootSigns", hasObviousRootSigns());
 
         // Build-specific checks
-        details.put("hasTestKeys", checkTestKeys());
+        String buildTags = Build.TAGS;
+        details.put("hasTestKeys", buildTags != null && buildTags.contains("test-keys"));
         details.put("buildTagsHasTestKeys", checkBuildTags());
 
         // System properties
@@ -191,7 +200,6 @@ public class RootedCheck {
 
         // LDPlayer and other emulators often have these characteristics when rooted
         return checkBuildTags() ||
-                checkTestKeys() ||
                 checkEmulatorRootFiles();
     }
 
@@ -226,21 +234,6 @@ public class RootedCheck {
         String buildTags = Build.TAGS;
         if (buildTags != null && buildTags.contains("test-keys")) {
             // Don't flag any devices with test-keys as rooted in development environment
-            if (isDevelopmentEnvironment()) {
-                return false;
-            }
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * Check for test-keys in fingerprint
-     */
-    private static boolean checkTestKeys() {
-        String buildTags = Build.TAGS;
-        if (buildTags != null && buildTags.contains("test-keys")) {
-            // More lenient for any development devices, not just Samsung
             if (isDevelopmentEnvironment()) {
                 return false;
             }
@@ -352,8 +345,9 @@ public class RootedCheck {
      * Execute a command and check if it succeeds
      */
     private static boolean canExecuteCommand(String command) {
+        Process process = null;
         try {
-            Process process = Runtime.getRuntime().exec(command);
+            process = Runtime.getRuntime().exec(command);
             java.io.BufferedReader in = new java.io.BufferedReader(
                     new java.io.InputStreamReader(process.getInputStream()));
             String line = in.readLine();
@@ -361,6 +355,8 @@ public class RootedCheck {
             return line != null;
         } catch (Exception e) {
             return false;
+        } finally {
+            if (process != null) process.destroy();
         }
     }
 
